@@ -9,6 +9,8 @@
 const IMPORT_MAX_BYTES = 4 * 1024 * 1024;
 let importOpts = null;
 let importRows = [];
+let importSheets = [];
+let importSheetOn = [];
 
 function impEsc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -61,6 +63,11 @@ async function readImportFile() {
     catch (e) { throw new Error(`unexpected server response (HTTP ${r.status})`); }
     if (data.error) throw new Error(data.error);
     importRows = data.items.map(i => ({...i, selected: true}));
+    importSheets = data.sheets;
+    // Only the first sheet with items starts ticked, so old or reference
+    // sheets aren't added without anyone noticing.
+    const first = importSheets.findIndex(s => s.count);
+    importSheetOn = importSheets.map((s, i) => i === first);
     renderImportReview();
   } catch (e) {
     status.innerHTML = `<span class="error-text">❌ ${impEsc(e.message || e)}</span>`;
@@ -68,15 +75,29 @@ async function readImportFile() {
   input.disabled = false;
 }
 
-function renderImportReview() {
-  const noQty = importRows.filter(r => r.quantity === null).length;
-  const noRate = importRows.filter(r => r.rate === null).length;
-  const hasRates = noRate < importRows.length;
-  let note = `Found ${importRows.length} item${importRows.length === 1 ? '' : 's'}. Check them before adding.`;
-  if (noQty) note += ` ${noQty} had no quantity (set to 1).`;
-  if (noRate) note += ` ${noRate} had no rate (left blank).`;
-  document.getElementById('import-status').textContent = note;
+// Rows from ticked sheets: these are what the Add button takes
+function chosenImportRows() {
+  return importRows.filter(r => r.selected && importSheetOn[r.sheet]);
+}
 
+function renderImportSheets() {
+  if (importSheets.length < 2) return '';
+  const options = importSheets.map((s, i) => {
+    const info = s.count ? `${s.count} item${s.count === 1 ? '' : 's'}` : (s.readable ? 'no items' : "couldn't read");
+    return `<label class="import-sheet${s.count ? '' : ' is-empty'}">
+      <input type="checkbox" ${importSheetOn[i] ? 'checked' : ''} ${s.count ? '' : 'disabled'} onchange="importSheetOn[${i}]=this.checked;refreshImportReview()"/>
+      ${impEsc(s.name)} <span class="opt">(${info})</span></label>`;
+  }).join('');
+  return `
+    <div class="form-group" style="margin:10px 0">
+      <label>Which sheets?</label>
+      <div class="import-sheets">${options}</div>
+    </div>
+    <input type="search" id="import-search" class="input" placeholder="Search rows…" oninput="refreshImportReview()" style="margin-bottom:8px"/>`;
+}
+
+function renderImportReview() {
+  const hasRates = importRows.some(r => r.rate !== null);
   let supplierHtml = '';
   if (importOpts.suppliers && hasRates) {
     supplierHtml = `
@@ -87,16 +108,16 @@ function renderImportReview() {
       </div>`;
   }
 
-  document.getElementById('import-review').innerHTML = supplierHtml + `
+  document.getElementById('import-review').innerHTML = supplierHtml + renderImportSheets() + `
     <div class="import-scroll">
       <table class="data-table import-table">
         <thead><tr>
-          <th style="width:28px"><input type="checkbox" checked onchange="toggleImportAll(this.checked)" aria-label="Select all"/></th>
+          <th style="width:28px"><input type="checkbox" id="import-all" onchange="toggleImportAll(this.checked)" aria-label="Select all shown"/></th>
           <th>Description</th><th style="width:80px">Unit</th><th style="width:80px">Qty</th><th style="width:100px">Rate ₹</th>
         </tr></thead>
         <tbody>${importRows.map((r, i) => `
-          <tr>
-            <td class="import-pick"><input type="checkbox" class="import-check" ${r.selected ? 'checked' : ''} onchange="importRows[${i}].selected=this.checked;updateImportButton()"/></td>
+          <tr data-row="${i}">
+            <td class="import-pick"><input type="checkbox" class="import-check" ${r.selected ? 'checked' : ''} onchange="importRows[${i}].selected=this.checked;refreshImportReview()"/></td>
             <td class="import-desc"><input class="input-inline wide" value="${impEsc(r.description)}" onchange="importRows[${i}].description=this.value"/></td>
             <td data-label="Unit"><input class="input-inline narrow" value="${impEsc(r.unit)}" onchange="importRows[${i}].unit=this.value"/></td>
             <td data-label="Qty"><input class="input-inline narrow right" type="number" min="0" step="any" value="${r.quantity ?? 1}" onchange="importRows[${i}].quantity=parseFloat(this.value)||0"/></td>
@@ -105,25 +126,54 @@ function renderImportReview() {
         </tbody>
       </table>
     </div>`;
+  refreshImportReview();
+}
+
+function isImportRowShown(r) {
+  const q = (document.getElementById('import-search')?.value || '').trim().toLowerCase();
+  return importSheetOn[r.sheet] && (!q || `${r.description} ${r.code}`.toLowerCase().includes(q));
+}
+
+// Shows/hides rows in place (so typed edits survive) and updates the summary
+function refreshImportReview() {
+  document.querySelectorAll('.import-table tbody tr').forEach(tr => {
+    const r = importRows[tr.dataset.row];
+    tr.classList.toggle('hidden', !isImportRowShown(r));
+    tr.querySelector('.import-check').checked = r.selected;
+  });
+  const shown = importRows.filter(isImportRowShown);
+  const all = document.getElementById('import-all');
+  all.checked = shown.length > 0 && shown.every(r => r.selected);
+  all.indeterminate = !all.checked && shown.some(r => r.selected);
+
+  const rows = importRows.filter(r => importSheetOn[r.sheet]);
+  const noQty = rows.filter(r => r.quantity === null).length;
+  const noRate = rows.filter(r => r.rate === null).length;
+  let note = `Found ${rows.length} item${rows.length === 1 ? '' : 's'}. Check them before adding.`;
+  if (noQty) note += ` ${noQty} had no quantity (set to 1).`;
+  if (noRate) note += ` ${noRate} had no rate (left blank).`;
+  if (importSheets.some((s, i) => s.truncated && importSheetOn[i])) {
+    note += ' ⚠ Only the first 1,000 items of a sheet are read — split larger lists.';
+  }
+  document.getElementById('import-status').textContent = note;
   updateImportButton();
 }
 
 function toggleImportAll(checked) {
-  importRows.forEach(r => r.selected = checked);
-  document.querySelectorAll('.import-check').forEach(c => c.checked = checked);
-  updateImportButton();
+  importRows.filter(isImportRowShown).forEach(r => r.selected = checked);
+  refreshImportReview();
 }
 
 function updateImportButton() {
-  const n = importRows.filter(r => r.selected).length;
+  const n = chosenImportRows().length;
   const btn = document.getElementById('import-add');
   btn.disabled = !n;
   btn.textContent = n ? `Add ${n} item${n === 1 ? '' : 's'}` : 'Add items';
 }
 
 async function confirmImport() {
-  const items = importRows
-    .filter(r => r.selected && r.description.trim())
+  const items = chosenImportRows()
+    .filter(r => r.description.trim())
     .map(r => ({...r, quantity: r.quantity ?? 1}));
   const supplier = document.getElementById('import-supplier')?.value.trim() || '';
   document.getElementById('import-add').disabled = true;

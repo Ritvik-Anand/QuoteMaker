@@ -90,11 +90,12 @@ def _read_table(rows):
     if cols is None:
         return None
     items = []
+    header = str(rows[start][cols["description"]]).strip().lower()
     for row in rows[start + 1:]:
         cell = {f: (row[c] if c < len(row) else None) for f, c in cols.items()}
         item = _item(**cell)
         # A repeated header (multi-section sheets) is not an item
-        if item and _norm_header(item["description"]) not in _HEADERS["description"]:
+        if item and item["description"].lower() != header:
             items.append(item)
     return items
 
@@ -112,12 +113,14 @@ def _csv_rows(data: bytes):
 
 
 def _xlsx_sheets(data: bytes):
+    """[(sheet name, non-empty rows)] for every visible sheet with any content."""
     wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     try:
-        return [
-            [list(r) for r in ws.iter_rows(values_only=True) if any(c not in (None, "") for c in r)]
+        sheets = [
+            (ws.title, [list(r) for r in ws.iter_rows(values_only=True) if any(c not in (None, "") for c in r)])
             for ws in wb.worksheets if ws.sheet_state == "visible"
         ]
+        return [(name, rows) for name, rows in sheets if rows]
     finally:
         wb.close()
 
@@ -193,7 +196,25 @@ def _ai_read(text: str):
         return [item for items in results for item in items]
 
 
+def _read_workbook(data: bytes):
+    """[(sheet name, items)]; items is None for a sheet that couldn't be read."""
+    sheets = _xlsx_sheets(data)
+    results = [(name, _read_table(rows)) for name, rows in sheets]
+    # Only fall back to AI when no sheet had a header, so cover/terms sheets
+    # next to a good item sheet aren't turned into junk items.
+    if sheets and all(items is None for _, items in results):
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            read = pool.map(lambda sheet: _ai_read(_rows_to_text(sheet[1])), sheets)
+            results = [(name, items) for (name, _), items in zip(sheets, read)]
+    return results
+
+
 def read_items(filename: str, data: bytes):
+    """
+    {"items": [...], "sheets": [{name, count, readable, truncated}]}.
+    Each item's "sheet" is an index into "sheets"; PDF and CSV count as one.
+    MAX_ITEMS applies per sheet, so a big sheet can't push later ones out.
+    """
     name = (filename or "").lower()
     if name.endswith(".csv"):
         rows = _csv_rows(data)
@@ -201,26 +222,27 @@ def read_items(filename: str, data: bytes):
         if items is None:
             text = _rows_to_text(rows)
             items = _ai_read(text) if text.strip() else []
+        results = [("", items)]
     elif name.endswith((".xlsx", ".xlsm")):
-        items, unread = [], []
-        for rows in _xlsx_sheets(data):
-            found = _read_table(rows)
-            if found is None:
-                unread.append(rows)
-            else:
-                items.extend(found)
-        # Only fall back to AI when no sheet had a header, so cover/terms
-        # sheets next to a good item sheet aren't turned into junk items.
-        if not items:
-            text = "\n".join(_rows_to_text(rows) for rows in unread)
-            items = _ai_read(text) if text.strip() else []
+        results = _read_workbook(data)
     elif name.endswith(".pdf"):
         text = "\n".join(_extract_pages(data)).strip()
         if not text:
             raise ValueError("No text found in this PDF. Scanned or photographed pages can't be read yet.")
-        items = _ai_read(text)
+        results = [("", _ai_read(text))]
     elif name.endswith(".xls"):
         raise ValueError("Old .xls files aren't supported. Open it in Excel and save as .xlsx.")
     else:
         raise ValueError("Upload a PDF, Excel (.xlsx) or CSV file.")
-    return items[:MAX_ITEMS]
+
+    out = {"items": [], "sheets": []}
+    for index, (sheet_name, items) in enumerate(results):
+        found = items or []
+        out["sheets"].append({
+            "name": sheet_name,
+            "count": min(len(found), MAX_ITEMS),
+            "readable": items is not None,
+            "truncated": len(found) > MAX_ITEMS,
+        })
+        out["items"].extend({**item, "sheet": index} for item in found[:MAX_ITEMS])
+    return out

@@ -399,14 +399,14 @@ def import_items():
     if not f or not f.filename:
         return jsonify({"error": "No file provided"}), 400
     try:
-        items = read_items(f.filename, f.read())
+        result = read_items(f.filename, f.read())
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
         return jsonify({"error": f"Could not read this file: {str(e)}"}), 500
-    if not items:
+    if not result["items"]:
         return jsonify({"error": "No items found in this file"}), 400
-    return jsonify({"items": items})
+    return jsonify(result)
 
 
 @app.route("/api/blob/upload-token", methods=["GET"])

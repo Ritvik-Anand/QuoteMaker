@@ -527,11 +527,14 @@ html, body { max-width: 100%; overflow-x: hidden; }
 /* ── File import review ─────────────────────────────────────────────────── */
 .import-scroll { overflow: auto; max-height: 48vh; }
 #import-add:disabled { opacity: .5; cursor: not-allowed; }
+.import-sheets { display: flex; flex-wrap: wrap; gap: 6px 16px; max-height: 96px; overflow-y: auto; }
+.form-group .import-sheet { display: flex; align-items: center; gap: 6px; text-transform: none; letter-spacing: 0; font-size: 13px; cursor: pointer; }
+.form-group .import-sheet.is-empty { opacity: .55; cursor: default; }
 @media (max-width: 640px) {
   .import-table thead th:not(:first-child) { display: none; }
   .import-table, .import-table thead, .import-table tbody, .import-table thead tr, .import-table thead th:first-child { display: block; }
   .import-table thead th:first-child { width: auto !important; text-align: left; }
-  .import-table thead th:first-child::after { content: "Select all"; margin-left: 8px; vertical-align: 2px; }
+  .import-table thead th:first-child::after { content: "Select all shown"; margin-left: 8px; vertical-align: 2px; }
   .import-table tbody tr { display: grid; grid-template-columns: 28px 1fr 1fr 1fr; gap: 4px 6px; padding: 8px 0; border-bottom: 1px solid var(--border); }
   .import-table tbody td { padding: 0; border: none; min-width: 0; }
   .import-table td.import-pick { grid-row: 1 / span 2; align-self: center; text-align: center; }
