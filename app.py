@@ -22,6 +22,7 @@ if _env.exists():
 
 from database import init_db, get_db
 from pdf_parser import parse_catalog_pdf
+from item_import import read_items
 from export import generate_pdf, generate_excel, generate_payroll_pdf
 from auth import (
     login_required, admin_required, marker_required, payroll_viewer_required,
@@ -387,6 +388,25 @@ def upload_catalog(sid):
 
     body, status = _ingest_catalog(sid, supplier["name"], f.read(), catalog_name, catalog_id)
     return jsonify(body), status
+
+
+@app.route("/api/import/items", methods=["POST"])
+@login_required
+def import_items():
+    """Read a PDF/Excel/CSV into rows for review. Saves nothing — the quotation
+    or project page adds the rows the user keeps."""
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return jsonify({"error": "No file provided"}), 400
+    try:
+        items = read_items(f.filename, f.read())
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": f"Could not read this file: {str(e)}"}), 500
+    if not items:
+        return jsonify({"error": "No items found in this file"}), 400
+    return jsonify({"items": items})
 
 
 @app.route("/api/blob/upload-token", methods=["GET"])

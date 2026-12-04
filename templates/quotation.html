@@ -90,6 +90,7 @@
           <option value="">All suppliers</option>
         </select>
         <button class="btn btn-sm" onclick="addManualItem()">+ Manual</button>
+        <button class="btn btn-sm" onclick="openImport({onAdd: addImportedItems})">⬆ Import file</button>
         <div id="search-results" class="search-results hidden"></div>
       </div>
 
@@ -112,7 +113,7 @@
         </table>
       </div>
       <div class="items-cards" id="items-cards"></div>
-      <div id="items-empty" class="empty-state">Search and add items above, or click "+ Manual" for a custom line.</div>
+      <div id="items-empty" class="empty-state">Search and add items above, or click "+ Manual" for a custom line, or import a PDF / Excel / CSV.</div>
     </div>
   </div>
 
@@ -142,6 +143,7 @@
 </div>
 {% endblock %}
 {% block scripts %}
+<script src="/static/import.js"></script>
 <script>
 const QID = {{ qid|default('null') }};
 let quoteItems = [];
@@ -430,6 +432,22 @@ function addManualItem() {
   // focus last description
   const rows = document.querySelectorAll('#items-tbody tr');
   if (rows.length) rows[rows.length-1].querySelector('.desc-input')?.focus();
+}
+
+function addImportedItems(items) {
+  items.forEach(i => quoteItems.push({
+    item_id: null,
+    description: i.description,
+    code: i.code || '',
+    unit: i.unit || 'Nos',
+    quantity: i.quantity,
+    base_price: i.rate || 0,
+    adjustment_type: 'none',
+    adjustment_value: 0,
+    final_price: i.rate || 0,
+  }));
+  renderItems();
+  updateTotals();
 }
 
 function removeItem(idx) {

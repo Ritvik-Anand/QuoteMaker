@@ -523,3 +523,19 @@ html, body { max-width: 100%; overflow-x: hidden; }
   /* History table actions: let them wrap instead of forcing table width up. */
   .actions-cell { flex-wrap: wrap; }
 }
+
+/* ── File import review ─────────────────────────────────────────────────── */
+.import-scroll { overflow: auto; max-height: 48vh; }
+#import-add:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 640px) {
+  .import-table thead th:not(:first-child) { display: none; }
+  .import-table, .import-table thead, .import-table tbody, .import-table thead tr, .import-table thead th:first-child { display: block; }
+  .import-table thead th:first-child { width: auto !important; text-align: left; }
+  .import-table thead th:first-child::after { content: "Select all"; margin-left: 8px; vertical-align: 2px; }
+  .import-table tbody tr { display: grid; grid-template-columns: 28px 1fr 1fr 1fr; gap: 4px 6px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .import-table tbody td { padding: 0; border: none; min-width: 0; }
+  .import-table td.import-pick { grid-row: 1 / span 2; align-self: center; text-align: center; }
+  .import-table td.import-desc { grid-column: 2 / -1; }
+  .import-table td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--text-muted); }
+  .import-table .input-inline { width: 100%; min-width: 0; border-color: var(--border); text-align: left; }
+}
