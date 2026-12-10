@@ -333,7 +333,8 @@ function onOptionChange(itemIdx, optIdx, field, value) {
 function rateToAdjustment(listPrice, rate) {
   if (listPrice > 0 && rate !== listPrice) {
     const diffPct = ((rate - listPrice) / listPrice) * 100;
-    return { type: diffPct > 0 ? 'markup' : 'discount', value: Math.round(Math.abs(diffPct) * 100) / 100 };
+    // Keep the % precise: rounding it to 2 places turns a typed 200 into 199.99
+    return { type: diffPct > 0 ? 'markup' : 'discount', value: Math.round(Math.abs(diffPct) * 1e8) / 1e8 };
   }
   if (listPrice > 0) return { type: 'none', value: 0 };
   // No list price to base a % off of — the typed rate becomes the list price itself.
@@ -671,7 +672,7 @@ function render() {
                 <option value="discount" ${opt.purchase_adj_type==='discount'?'selected':''}>Disc %</option>
                 <option value="markup" ${opt.purchase_adj_type==='markup'?'selected':''}>Markup %</option>
               </select>
-              <input class="input-sm" style="width:55px" type="number" min="0" step="0.1" value="${opt.purchase_adj_value}" onchange="onOptionChange(${idx},${oi},'purchase_adj_value',this.value)"/>
+              <input class="input-sm" style="width:55px" type="number" min="0" step="0.1" value="${Math.round(opt.purchase_adj_value * 100) / 100}" onchange="onOptionChange(${idx},${oi},'purchase_adj_value',this.value)"/>
             </div>
           </td>
           <td data-label="Purchase ₹" class="right"><input class="input-inline narrow right" type="number" min="0" step="0.01" value="${purchaseRate}" onchange="onPurchaseRateChange(${idx},${oi},this.value)" title="Type a rate directly — the adjustment % updates to match"/></td>
@@ -682,7 +683,7 @@ function render() {
                 <option value="discount" ${opt.sale_adj_type==='discount'?'selected':''}>Disc %</option>
                 <option value="markup" ${opt.sale_adj_type==='markup'?'selected':''}>Markup %</option>
               </select>
-              <input class="input-sm" style="width:55px" type="number" min="0" step="0.1" value="${opt.sale_adj_value}" onchange="onOptionChange(${idx},${oi},'sale_adj_value',this.value)"/>
+              <input class="input-sm" style="width:55px" type="number" min="0" step="0.1" value="${Math.round(opt.sale_adj_value * 100) / 100}" onchange="onOptionChange(${idx},${oi},'sale_adj_value',this.value)"/>
             </div>
           </td>
           <td data-label="Sale ₹" class="right"><input class="input-inline narrow right" type="number" min="0" step="0.01" value="${saleRate}" onchange="onSaleRateChange(${idx},${oi},this.value)" title="Type a rate directly — the adjustment % updates to match"/></td>
@@ -704,7 +705,7 @@ function render() {
             <option value="discount" ${item.sale_adj_type==='discount'?'selected':''}>Disc %</option>
             <option value="markup" ${item.sale_adj_type==='markup'?'selected':''}>Markup %</option>
           </select>
-          <input class="input-sm" style="width:60px" type="number" min="0" step="0.1" value="${item.sale_adj_value}" onchange="onLineChange(${idx},'sale_adj_value',this.value)"/>
+          <input class="input-sm" style="width:60px" type="number" min="0" step="0.1" value="${Math.round(item.sale_adj_value * 100) / 100}" onchange="onLineChange(${idx},'sale_adj_value',this.value)"/>
           <button class="btn-icon danger" onclick="removeLine(${idx})" title="Remove line">✕</button>
         </div>
         <div class="table-wrap opt-table-wrap">

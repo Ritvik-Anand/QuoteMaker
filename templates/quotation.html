@@ -474,7 +474,11 @@ function onItemChange(idx, field, value) {
   else if (field === 'adjustment_type') { item.adjustment_type = value; }
   else if (field === 'adjustment_value') { item.adjustment_value = parseFloat(value) || 0; }
   else item[field] = value;
-  item.final_price = computeFinalPrice(item.base_price, item.adjustment_type, item.adjustment_value);
+  // Only a price field re-derives the rate — editing quantity, description etc.
+  // must leave a typed Final ₹ exactly as it was
+  if (['base_price', 'adjustment_type', 'adjustment_value'].includes(field)) {
+    item.final_price = computeFinalPrice(item.base_price, item.adjustment_type, item.adjustment_value);
+  }
   // update final price cell without full re-render (desktop row + mobile card)
   const row = document.getElementById(`item-row-${idx}`);
   if (row) {
@@ -493,11 +497,14 @@ function onFinalPriceChange(idx, value) {
   const item = quoteItems[idx];
   const newFinal = parseFloat(value) || 0;
   item.final_price = newFinal;
+  // No base price to take a % off — the typed rate is the base
+  if (!(item.base_price > 0)) item.base_price = newFinal;
 
   if (item.base_price > 0 && newFinal !== item.base_price) {
     const diffPct = ((newFinal - item.base_price) / item.base_price) * 100;
     item.adjustment_type = diffPct > 0 ? 'markup' : 'discount';
-    item.adjustment_value = Math.round(Math.abs(diffPct) * 100) / 100;
+    // Keep the % precise: rounding it to 2 places turns a typed 200 into 199.99
+    item.adjustment_value = Math.round(Math.abs(diffPct) * 1e8) / 1e8;
   } else {
     item.adjustment_type = 'none';
     item.adjustment_value = 0;
@@ -552,7 +559,7 @@ function renderItems() {
             <option value="discount" ${item.adjustment_type==='discount'?'selected':''}>-% Discount</option>
           </select>
           <input class="input-sm narrow right" type="number" min="0" max="100" step="0.5"
-            value="${item.adjustment_value || ''}" placeholder="%"
+            value="${item.adjustment_value ? Math.round(item.adjustment_value * 100) / 100 : ''}" placeholder="%"
             oninput="onItemChange(${idx},'adjustment_value',this.value)"
             ${item.adjustment_type==='none'?'disabled':''} />
         </div>
@@ -632,7 +639,7 @@ function cardTemplate(item, idx, last) {
         <div class="form-group">
           <label>%</label>
           <input class="input" type="number" min="0" max="100" step="0.5"
-            value="${item.adjustment_value || ''}" placeholder="%"
+            value="${item.adjustment_value ? Math.round(item.adjustment_value * 100) / 100 : ''}" placeholder="%"
             oninput="onItemChange(${idx},'adjustment_value',this.value)"
             ${item.adjustment_type==='none'?'disabled':''} />
         </div>

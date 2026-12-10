@@ -411,7 +411,7 @@ def generate_excel(quotation: dict, quote_items: list[dict]) -> bytes:
 
 def _adj_label(adj_type: str, value: float) -> str:
     if adj_type in ("discount", "markup") and value:
-        return f"{_fmt_num(value)}% {'disc' if adj_type == 'discount' else 'markup'}"
+        return f"{_fmt_num(round(value, 2))}% {'disc' if adj_type == 'discount' else 'markup'}"
     return "—"
 
 

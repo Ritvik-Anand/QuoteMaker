@@ -2,6 +2,12 @@
 function showModal(id) { document.getElementById(id).classList.remove('hidden'); }
 function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
 
+// Scrolling over a focused number box silently steps it (200 becomes 199.99),
+// so drop focus and let the wheel just scroll the page
+document.addEventListener('wheel', () => {
+  if (document.activeElement?.type === 'number') document.activeElement.blur();
+}, {passive: true});
+
 // Close modal on backdrop click
 document.addEventListener('click', e => {
   if (e.target.classList.contains('modal')) {
