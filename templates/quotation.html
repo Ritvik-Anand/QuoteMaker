@@ -9,6 +9,7 @@
   <div class="header-actions">
     <a class="btn btn-outline" id="btn-view-order" style="display:none" href="#">📦 View Order</a>
     <button class="btn btn-outline" id="btn-accept" style="display:none" onclick="acceptQuotation()">✅ Mark Accepted</button>
+    <button class="btn btn-outline" id="btn-project" style="display:none" onclick="sendToProject()">📊 Send to Project</button>
     <button class="btn btn-outline" onclick="saveQuotation()">💾 Save</button>
     <div class="share-wrap" id="btn-share" style="display:none">
       <button class="btn btn-outline" onclick="toggleShareMenu(this)">🔗 Share</button>
@@ -150,6 +151,7 @@ let quoteItems = [];
 let quoteTags = [];
 let searchTimeout = null;
 let clientList = [];
+let projectId = null;
 
 // ── Init ──────────────────────────────────────────────────────────────────────
 async function init() {
@@ -199,6 +201,8 @@ async function init() {
     renderItems();
     updateTotals();
     updateAcceptUi(q.status, data.order_id);
+    projectId = data.project_id;
+    updateProjectButton();
   } else {
     const nb = await fetch('/api/quotations/next-number').then(r => r.json());
     document.getElementById('quote-number').value = nb.quote_number;
@@ -753,6 +757,7 @@ async function saveQuotation() {
     document.getElementById('btn-export-excel').style.display = '';
     document.getElementById('export-btns').style.display = '';
     showToast('Saved!');
+    return true;
   } else {
     const err = await r.json();
     alert('Error: ' + (err.error || 'Unknown'));
@@ -787,6 +792,22 @@ async function acceptQuotation() {
   if (data.error) { alert(data.error); return; }
   showToast('Quotation accepted — order created');
   updateAcceptUi('accepted', data.order_id);
+}
+
+function updateProjectButton() {
+  const btn = document.getElementById('btn-project');
+  btn.style.display = '';
+  btn.textContent = projectId ? '📊 View Project' : '📊 Send to Project';
+}
+
+async function sendToProject() {
+  if (projectId) { location.href = `/projects/${projectId}/edit`; return; }
+  // The project is built from the saved quotation, so save what's on screen first
+  if (!await saveQuotation()) return;
+  const r = await fetch(`/api/quotations/${QID}/to-project`, {method: 'POST'});
+  const data = await r.json();
+  if (data.error) { alert(data.error); return; }
+  location.href = `/projects/${data.project_id}/edit`;
 }
 
 function exportQuote(type) {

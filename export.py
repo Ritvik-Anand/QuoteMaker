@@ -409,6 +409,117 @@ def generate_excel(quotation: dict, quote_items: list[dict]) -> bytes:
     return buffer.getvalue()
 
 
+def _adj_label(adj_type: str, value: float) -> str:
+    if adj_type in ("discount", "markup") and value:
+        return f"{_fmt_num(value)}% {'disc' if adj_type == 'discount' else 'markup'}"
+    return "—"
+
+
+def generate_project_excel(project: dict, items: list[dict]) -> bytes:
+    """Purchase vs sale comparison: every make on every line, then a per-make
+    summary. Each item's options carry precomputed purchase_rate / sale_rate."""
+    brand = "1a3c5e"
+    thin = Side(style="thin", color="cccccc")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    money, pct = '#,##0.00', '0.0%'
+    chosen_fill = PatternFill("solid", fgColor="e7f6ec")
+
+    def put(ws, row, values, formats=(), bold=False, fill=None):
+        for col, value in enumerate(values, 1):
+            c = ws.cell(row=row, column=col, value=value)
+            # Item text starting with "=" must stay text, not become a formula
+            if isinstance(value, str):
+                c.data_type = "s"
+            c.font = Font(name="Calibri", size=10, bold=bold)
+            c.border = border
+            c.alignment = Alignment(vertical="center", wrap_text=col == 2)
+            if col <= len(formats) and formats[col - 1]:
+                c.number_format = formats[col - 1]
+            if fill:
+                c.fill = fill
+
+    def header(ws, row, titles, widths):
+        for col, (title, width) in enumerate(zip(titles, widths), 1):
+            ws.column_dimensions[openpyxl.utils.get_column_letter(col)].width = width
+            c = ws.cell(row=row, column=col, value=title)
+            c.font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+            c.fill = PatternFill("solid", fgColor=brand)
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            c.border = border
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Comparison"
+    ws["A1"] = project["name"]
+    ws["A1"].data_type = "s"
+    ws["A1"].font = Font(name="Calibri", size=14, bold=True, color=brand)
+    ws["A2"] = f"Client: {project.get('client_name') or '—'}    Exported: {datetime.now().strftime('%d %b %Y')}"
+    ws["A2"].font = Font(name="Calibri", size=9, color="555555")
+
+    header(ws, 4, ["#", "Description", "Unit", "Qty", "Make", "Chosen", "List ₹", "Purchase Adj.",
+                   "Purchase ₹", "Sale Adj.", "Sale ₹", "Purchase Total ₹", "Sale Total ₹",
+                   "Margin ₹", "Margin %"],
+           [5, 44, 7, 8, 18, 8, 12, 14, 12, 14, 12, 16, 14, 13, 10])
+    ws.freeze_panes = "C5"
+    formats = [None, None, None, None, None, None, money, None, money, None, money, money, money, money, pct]
+
+    row = 5
+    total_purchase = total_sale = 0.0
+    unchosen = 0
+    makes = {}
+    for i, item in enumerate(items, 1):
+        qty = item["quantity"]
+        if not any(o["id"] == item["selected_option_id"] for o in item["options"]):
+            unchosen += 1
+        if not item["options"]:
+            put(ws, row, [i, item["description"], item["unit"], qty, "(no make added)"] + [None] * 10)
+            row += 1
+        for o in item["options"]:
+            chosen = o["id"] == item["selected_option_id"]
+            purchase, sale = o["purchase_rate"] * qty, o["sale_rate"] * qty
+            put(ws, row, [i, item["description"], item["unit"], qty, o["supplier_name"] or "—",
+                          "✓" if chosen else "", o["list_price"],
+                          _adj_label(o["purchase_adj_type"], o["purchase_adj_value"]), o["purchase_rate"],
+                          _adj_label(o["sale_adj_type"], o["sale_adj_value"]), o["sale_rate"],
+                          purchase, sale, sale - purchase, (sale - purchase) / sale if sale else 0],
+                formats, fill=chosen_fill if chosen else None)
+            row += 1
+            if chosen:
+                total_purchase += purchase
+                total_sale += sale
+        # Per-make rollup counts each make once per line, like the on-screen compare
+        seen = set()
+        for o in item["options"]:
+            name = o["supplier_name"]
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            m = makes.setdefault(name, [0, 0.0, 0.0])
+            m[0] += 1
+            m[1] += o["purchase_rate"] * qty
+            m[2] += o["sale_rate"] * qty
+
+    margin = total_sale - total_purchase
+    put(ws, row, [None, "TOTAL (chosen makes)"] + [None] * 9
+        + [total_purchase, total_sale, margin, margin / total_sale if total_sale else 0], formats, bold=True)
+    if unchosen:
+        ws.cell(row=row + 1, column=2,
+                value=f"{unchosen} line(s) have no chosen make and are not in the total.").font = Font(size=9, color="b45309")
+
+    if makes:
+        ms = wb.create_sheet("Makes Summary")
+        header(ms, 1, ["Make", "Lines Quoted", "Total Purchase ₹", "Total Sale ₹", "Margin ₹", "Margin %"],
+               [24, 14, 18, 16, 14, 10])
+        for r, (name, (lines, purchase, sale)) in enumerate(sorted(makes.items()), 2):
+            put(ms, r, [name, f"{lines} / {len(items)}", purchase, sale, sale - purchase,
+                        (sale - purchase) / sale if sale else 0],
+                [None, None, money, money, money, pct])
+
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()
+
+
 _MONTH_NAMES = ["", "January", "February", "March", "April", "May", "June",
                 "July", "August", "September", "October", "November", "December"]
 

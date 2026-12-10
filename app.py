@@ -23,7 +23,7 @@ if _env.exists():
 from database import init_db, get_db
 from pdf_parser import parse_catalog_pdf
 from item_import import read_items
-from export import generate_pdf, generate_excel, generate_payroll_pdf
+from export import generate_pdf, generate_excel, generate_payroll_pdf, generate_project_excel
 from auth import (
     login_required, admin_required, marker_required, payroll_viewer_required,
     verify_user, create_user, change_password,
@@ -917,8 +917,10 @@ def get_quotation(qid):
         "SELECT * FROM quotation_items WHERE quotation_id = ? ORDER BY sort_order", (qid,)
     ).fetchall()
     order = conn.execute("SELECT id FROM orders WHERE quotation_id=?", (qid,)).fetchone()
+    project = conn.execute("SELECT id FROM projects WHERE quotation_id=?", (qid,)).fetchone()
     conn.close()
-    return jsonify({"quotation": q, "items": items, "order_id": order["id"] if order else None})
+    return jsonify({"quotation": q, "items": items, "order_id": order["id"] if order else None,
+                    "project_id": project["id"] if project else None})
 
 
 @app.route("/api/quotations/<int:qid>", methods=["PUT"])
@@ -1004,6 +1006,63 @@ def accept_quotation(qid):
     conn.commit()
     conn.close()
     return jsonify({"order_id": oid})
+
+
+@app.route("/api/quotations/<int:qid>/to-project", methods=["POST"])
+@login_required
+def send_quotation_to_project(qid):
+    """Turn a quotation into a project sheet so its sale rates can be compared
+    with purchase rates. One make per line, carrying the quoted pricing."""
+    conn = get_db()
+    q = conn.execute("SELECT * FROM quotations WHERE id=?", (qid,)).fetchone()
+    if not q:
+        conn.close()
+        return jsonify({"error": "Not found"}), 404
+    existing = conn.execute("SELECT id FROM projects WHERE quotation_id=?", (qid,)).fetchone()
+    if existing:
+        conn.close()
+        return jsonify({"project_id": existing["id"]})
+
+    items = conn.execute(
+        "SELECT * FROM quotation_items WHERE quotation_id=? ORDER BY sort_order", (qid,)
+    ).fetchall()
+    if not items:
+        conn.close()
+        return jsonify({"error": "Add at least one item before sending this to a project"}), 400
+
+    suppliers = {s["name"].lower(): s["id"] for s in conn.execute("SELECT * FROM suppliers").fetchall()}
+    pid = conn.insert(
+        "INSERT INTO projects (name, client_name, notes, quotation_id, created_by) VALUES (?,?,?,?,?)",
+        (f"{q['client_name']} — {q['quote_number']}", q["client_name"],
+         f"From quotation {q['quote_number']}", qid, session["username"])
+    )
+    for idx, item in enumerate(items):
+        list_price = item["base_price"]
+        adj_type = item["adjustment_type"] or "none"
+        adj_value = item["adjustment_value"] or 0
+        # A hand-typed final rate may not follow from base + adjustment; the
+        # sale side must match what was actually quoted.
+        if abs(_compute_price(list_price, adj_type, adj_value) - item["final_price"]) > 0.01:
+            list_price, adj_type, adj_value = item["final_price"], "none", 0
+        item_id = conn.insert(
+            "INSERT INTO project_items (project_id, description, unit, quantity, "
+            "sale_adj_type, sale_adj_value, sort_order) VALUES (?,?,?,?,?,?,?)",
+            (pid, item["description"], item["unit"], item["quantity"], adj_type, adj_value, idx)
+        )
+        supplier_name = item["supplier_name"] or ""
+        # Purchase starts at list price (0% discount) until the user enters it
+        option_id = conn.insert(
+            "INSERT INTO project_item_options (project_item_id, supplier_id, supplier_name, "
+            "item_id, code, description, unit, list_price, purchase_adj_type, purchase_adj_value, "
+            "sale_adj_type, sale_adj_value) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (item_id, suppliers.get(supplier_name.lower()), supplier_name, item["item_id"],
+             item["code"] or "", item["description"], item["unit"], list_price, "discount", 0,
+             adj_type, adj_value)
+        )
+        conn.execute("UPDATE project_items SET selected_option_id=? WHERE id=?", (option_id, item_id))
+    conn.commit()
+    conn.close()
+    return jsonify({"project_id": pid})
 
 
 # ── Export API ─────────────────────────────────────────────────────────────────
@@ -1518,6 +1577,31 @@ def get_project(pid):
         ).fetchall()
     conn.close()
     return jsonify({"project": project, "items": items})
+
+
+@app.route("/api/projects/<int:pid>/export/excel")
+@login_required
+def export_project_excel(pid):
+    conn = get_db()
+    project = conn.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone()
+    if not project:
+        conn.close()
+        return jsonify({"error": "Not found"}), 404
+    items = conn.execute(
+        "SELECT * FROM project_items WHERE project_id=? ORDER BY sort_order", (pid,)
+    ).fetchall()
+    for item in items:
+        item["options"] = conn.execute(
+            "SELECT * FROM project_item_options WHERE project_item_id=? ORDER BY id", (item["id"],)
+        ).fetchall()
+        for o in item["options"]:
+            o["purchase_rate"] = _compute_price(o["list_price"], o["purchase_adj_type"], o["purchase_adj_value"])
+            o["sale_rate"] = _compute_price(o["list_price"], o["sale_adj_type"], o["sale_adj_value"])
+    conn.close()
+    safe_name = re.sub(r"[^\w .-]+", "-", project["name"]).strip() or "project"
+    return send_file(io.BytesIO(generate_project_excel(project, items)),
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                     as_attachment=True, download_name=f"{safe_name} comparison.xlsx")
 
 
 @app.route("/api/projects/<int:pid>", methods=["PUT"])
